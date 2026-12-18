@@ -1,7 +1,7 @@
 """
-MCP server: Claude -> (ตัวกลางนี้) -> ntfy -> Tasker บนมือถือ -> YouTube
+MCP server: Claude -> (ตัวกลางนี้) -> ntfy -> MacroDroid บนมือถือ -> YouTube
 
-ติดตั้ง:  pip install "mcp[cli]" requests
+ติดตั้ง:  pip install "mcp[cli]<2" requests
 ตั้งค่า environment:
   YT_API_KEY  = YouTube Data API v3 key (ฟรี จาก Google Cloud Console)
   NTFY_TOPIC  = ชื่อ topic ลับยาว ๆ เดายาก เช่น my-phone-9f3k2x8q
@@ -25,7 +25,7 @@ mcp = FastMCP(
 
 
 def send_to_phone(command: str) -> None:
-    """ส่งคำสั่งไปที่มือถือผ่าน ntfy (แอป ntfy จะ broadcast ต่อให้ Tasker)"""
+    """ส่งคำสั่งไปที่มือถือผ่าน ntfy (MacroDroid จับการแจ้งเตือนของ ntfy)"""
     r = requests.post(
         f"https://ntfy.sh/{NTFY_TOPIC}",
         data=command.encode("utf-8"),
@@ -57,7 +57,8 @@ def find_video(query: str) -> tuple[str, str]:
 def play_music(query: str) -> str:
     """ค้นหาเพลงบน YouTube แล้วสั่งเปิดเล่นบนมือถือของผู้ใช้ เช่น 'เพลงรักแท้ ปาน ธนพร'"""
     video_id, title = find_video(query)
-    send_to_phone(f"play|https://www.youtube.com/watch?v={video_id}")
+    # ส่งเป็นลิงก์ล้วน ๆ (ไม่มี play| นำหน้า) ให้ MacroDroid เปิดได้ตรง ๆ
+    send_to_phone(f"https://www.youtube.com/watch?v={video_id}")
     return f"สั่งเปิดแล้ว: {title}"
 
 
