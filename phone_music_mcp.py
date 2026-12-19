@@ -1,21 +1,15 @@
 """
-MCP server: Claude -> (ตัวกลางนี้) -> ntfy -> MacroDroid บนมือถือ -> YouTube
-
-ติดตั้ง:  pip install "mcp[cli]<2" requests
-ตั้งค่า environment:
-  YT_API_KEY  = YouTube Data API v3 key (ฟรี จาก Google Cloud Console)
-  NTFY_TOPIC  = ชื่อ topic ลับยาว ๆ เดายาก เช่น my-phone-9f3k2x8q
-  PORT        = (ไม่บังคับ) ค่าเริ่มต้น 8000
-รัน:  python phone_music_mcp.py
-แล้ว deploy ขึ้นคลาวด์ (Render / Railway / Fly.io) ให้ได้ URL https
-จากนั้นเพิ่ม https://<โดเมนของคุณ>/mcp เป็น custom connector ใน Claude
+MCP server: Claude -> ntfy -> MacroDroid บนมือถือ
+env: YT_API_KEY, NTFY_TOPIC (ช่องคำสั่ง), MSG_TOPIC (ช่องข้อความเข้า), PORT
 """
 import os
+import json
 import requests
 from mcp.server.fastmcp import FastMCP
 
 YT_API_KEY = os.environ["YT_API_KEY"]
 NTFY_TOPIC = os.environ["NTFY_TOPIC"]
+MSG_TOPIC = os.environ["MSG_TOPIC"]
 
 mcp = FastMCP(
     "phone-music",
@@ -25,7 +19,6 @@ mcp = FastMCP(
 
 
 def send_to_phone(command: str) -> None:
-    """ส่งคำสั่งไปที่มือถือผ่าน ntfy (MacroDroid จับการแจ้งเตือนของ ntfy)"""
     r = requests.post(
         f"https://ntfy.sh/{NTFY_TOPIC}",
         data=command.encode("utf-8"),
@@ -57,7 +50,6 @@ def find_video(query: str) -> tuple[str, str]:
 def play_music(query: str) -> str:
     """ค้นหาเพลงบน YouTube แล้วสั่งเปิดเล่นบนมือถือของผู้ใช้ เช่น 'เพลงรักแท้ ปาน ธนพร'"""
     video_id, title = find_video(query)
-    # ส่งเป็นลิงก์ล้วน ๆ (ไม่มี play| นำหน้า) ให้ MacroDroid เปิดได้ตรง ๆ
     send_to_phone(f"https://www.youtube.com/watch?v={video_id}")
     return f"สั่งเปิดแล้ว: {title}"
 
@@ -97,6 +89,69 @@ def volume(direction: str) -> str:
         return "direction ต้องเป็น up หรือ down"
     send_to_phone(f"volume_{direction}")
     return f"สั่งปรับเสียง {direction} แล้ว"
+
+
+@mcp.tool()
+def flashlight(on: bool) -> str:
+    """เปิด (on=true) หรือปิด (on=false) ไฟฉายบนมือถือ"""
+    send_to_phone("flashlight_on" if on else "flashlight_off")
+    return "สั่งเปิดไฟฉายแล้ว" if on else "สั่งปิดไฟฉายแล้ว"
+
+
+@mcp.tool()
+def call_phone(number: str) -> str:
+    """โทรออก ต้องถามผู้ใช้ยืนยันเบอร์ก่อนเรียกทุกครั้ง ห้ามโทรเองโดยไม่ยืนยัน"""
+    send_to_phone(f"call|{number}")
+    return f"สั่งโทรไป {number} แล้ว"
+
+
+@mcp.tool()
+def hangup() -> str:
+    """วางสาย"""
+    send_to_phone("hangup")
+    return "สั่งวางสายแล้ว"
+
+
+@mcp.tool()
+def set_alarm(time_hhmm: str) -> str:
+    """ตั้งปลุก รูปแบบเวลา HH:MM เช่น 07:30"""
+    send_to_phone(f"alarm_set|{time_hhmm}")
+    return f"สั่งตั้งปลุก {time_hhmm} แล้ว"
+
+
+@mcp.tool()
+def cancel_alarm() -> str:
+    """ยกเลิกปลุก"""
+    send_to_phone("alarm_cancel")
+    return "สั่งยกเลิกปลุกแล้ว"
+
+
+@mcp.tool()
+def notify(text: str) -> str:
+    """แสดงข้อความแจ้งเตือนบนมือถือ"""
+    send_to_phone(f"notify|{text}")
+    return "สั่งแจ้งเตือนแล้ว"
+
+
+@mcp.tool()
+def read_aloud() -> str:
+    """สั่งให้มือถืออ่านข้อความที่เก็บไว้ออกเสียง (ใช้เมื่อผู้ใช้สั่งว่า อ่านข้อความ)"""
+    send_to_phone("read_aloud")
+    return "สั่งอ่านข้อความแล้ว"
+
+
+@mcp.tool()
+def read_messages(minutes: int = 30) -> str:
+    """ดึงข้อความ Messenger/WhatsApp ที่เข้ามาในช่วง N นาทีล่าสุดมาให้ Claude อ่านหรือสรุป"""
+    r = requests.get(
+        f"https://ntfy.sh/{MSG_TOPIC}/json",
+        params={"poll": 1, "since": f"{minutes}m"},
+        timeout=10,
+    )
+    r.raise_for_status()
+    rows = [json.loads(l) for l in r.text.splitlines() if l.strip()]
+    texts = [m["message"] for m in rows if m.get("event") == "message"]
+    return "\n".join(texts) or "ไม่มีข้อความใหม่"
 
 
 if __name__ == "__main__":
