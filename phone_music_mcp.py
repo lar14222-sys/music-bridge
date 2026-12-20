@@ -1,18 +1,17 @@
 """
 MCP server: Claude -> ntfy -> MacroDroid บนมือถือ
-env: YT_API_KEY, NTFY_TOPIC (ช่องคำสั่ง), MSG_TOPIC (ช่องข้อความเข้า), PORT
-env เพิ่มเติม (ไม่บังคับ): NTFY_TOKEN
+env: YT_API_KEY, NTFY_TOPIC (ช่องคำสั่ง), MSG_TOPIC (ช่องข้อความเข้า),
+     NTFY_TOKEN (ไม่บังคับ แต่แนะนำ กันโดนจำกัดโควตา), PORT
 """
 import os
 import json
-import time
 import requests
 from mcp.server.fastmcp import FastMCP
 
 YT_API_KEY = os.environ["YT_API_KEY"]
 NTFY_TOPIC = os.environ["NTFY_TOPIC"]
 MSG_TOPIC = os.environ["MSG_TOPIC"]
-NTFY_TOKEN = os.environ.get("NTFY_TOKEN")  # ไม่บังคับ
+NTFY_TOKEN = os.environ.get("NTFY_TOKEN", "")
 
 mcp = FastMCP(
     "phone-music",
@@ -21,33 +20,22 @@ mcp = FastMCP(
 )
 
 
-def send_to_phone(command: str) -> None:
-    headers = {}
+def ntfy_headers() -> dict:
     if NTFY_TOKEN:
-        headers["Authorization"] = f"Bearer {NTFY_TOKEN}"
+        return {"Authorization": f"Bearer {NTFY_TOKEN}"}
+    return {}
 
-    last_status = None
-    for attempt in range(3):
-        r = requests.post(
-            f"https://ntfy.sh/{NTFY_TOPIC}",
-            data=command.encode("utf-8"),
-            headers=headers,
-            timeout=10,
-        )
-        last_status = r.status_code
-        if r.status_code != 429:
-            r.raise_for_status()
-            return
-        # โดนจำกัด: รอแล้วลองใหม่ (ไม่เกิน 5 วินาที)
-        try:
-            wait = min(float(r.headers.get("Retry-After", 2)), 5)
-        except ValueError:
-            wait = 2
-        time.sleep(wait)
 
-    raise RuntimeError(
-        f"ntfy ปฏิเสธคำสั่ง (HTTP {last_status}) ส่งเกินโควตา ลองใหม่ภายหลัง"
+def send_to_phone(command: str) -> None:
+    r = requests.post(
+        f"https://ntfy.sh/{NTFY_TOPIC}",
+        data=command.encode("utf-8"),
+        headers=ntfy_headers(),
+        timeout=10,
     )
+    if r.status_code == 429:
+        raise RuntimeError("ntfy ปฏิเสธคำสั่ง (HTTP 429) ส่งเกินโควตา ลองใหม่ภายหลัง")
+    r.raise_for_status()
 
 
 def find_video(query: str) -> tuple[str, str]:
@@ -169,6 +157,7 @@ def read_messages(minutes: int = 30) -> str:
     r = requests.get(
         f"https://ntfy.sh/{MSG_TOPIC}/json",
         params={"poll": 1, "since": f"{minutes}m"},
+        headers=ntfy_headers(),
         timeout=10,
     )
     r.raise_for_status()
