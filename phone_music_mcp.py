@@ -1,15 +1,18 @@
 """
 MCP server: Claude -> ntfy -> MacroDroid บนมือถือ
 env: YT_API_KEY, NTFY_TOPIC (ช่องคำสั่ง), MSG_TOPIC (ช่องข้อความเข้า), PORT
+env เพิ่มเติม (ไม่บังคับ): NTFY_TOKEN
 """
 import os
 import json
+import time
 import requests
 from mcp.server.fastmcp import FastMCP
 
 YT_API_KEY = os.environ["YT_API_KEY"]
 NTFY_TOPIC = os.environ["NTFY_TOPIC"]
 MSG_TOPIC = os.environ["MSG_TOPIC"]
+NTFY_TOKEN = os.environ.get("NTFY_TOKEN")  # ไม่บังคับ
 
 mcp = FastMCP(
     "phone-music",
@@ -19,12 +22,32 @@ mcp = FastMCP(
 
 
 def send_to_phone(command: str) -> None:
-    r = requests.post(
-        f"https://ntfy.sh/{NTFY_TOPIC}",
-        data=command.encode("utf-8"),
-        timeout=10,
+    headers = {}
+    if NTFY_TOKEN:
+        headers["Authorization"] = f"Bearer {NTFY_TOKEN}"
+
+    last_status = None
+    for attempt in range(3):
+        r = requests.post(
+            f"https://ntfy.sh/{NTFY_TOPIC}",
+            data=command.encode("utf-8"),
+            headers=headers,
+            timeout=10,
+        )
+        last_status = r.status_code
+        if r.status_code != 429:
+            r.raise_for_status()
+            return
+        # โดนจำกัด: รอแล้วลองใหม่ (ไม่เกิน 5 วินาที)
+        try:
+            wait = min(float(r.headers.get("Retry-After", 2)), 5)
+        except ValueError:
+            wait = 2
+        time.sleep(wait)
+
+    raise RuntimeError(
+        f"ntfy ปฏิเสธคำสั่ง (HTTP {last_status}) ส่งเกินโควตา ลองใหม่ภายหลัง"
     )
-    r.raise_for_status()
 
 
 def find_video(query: str) -> tuple[str, str]:
