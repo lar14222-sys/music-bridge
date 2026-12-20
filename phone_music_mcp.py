@@ -1,7 +1,6 @@
 """
-MCP server: Claude -> ntfy -> MacroDroid บนมือถือ
-env: YT_API_KEY, NTFY_TOPIC (ช่องคำสั่ง), MSG_TOPIC (ช่องข้อความเข้า),
-     NTFY_TOKEN (ไม่บังคับ แต่แนะนำ กันโดนจำกัดโควตา), PORT
+MCP server: Claude -> Webhook ของ MacroDroid (หรือ ntfy) -> มือถือ
+env: YT_API_KEY, NTFY_TOPIC, MSG_TOPIC, MACRO_WEBHOOK, NTFY_TOKEN (ไม่บังคับ), PORT
 """
 import os
 import json
@@ -11,6 +10,7 @@ from mcp.server.fastmcp import FastMCP
 YT_API_KEY = os.environ["YT_API_KEY"]
 NTFY_TOPIC = os.environ["NTFY_TOPIC"]
 MSG_TOPIC = os.environ["MSG_TOPIC"]
+MACRO_WEBHOOK = os.environ.get("MACRO_WEBHOOK", "")
 NTFY_TOKEN = os.environ.get("NTFY_TOKEN", "")
 
 mcp = FastMCP(
@@ -27,14 +27,21 @@ def ntfy_headers() -> dict:
 
 
 def send_to_phone(command: str) -> None:
-    r = requests.post(
-        f"https://ntfy.sh/{NTFY_TOPIC}",
-        data=command.encode("utf-8"),
-        headers=ntfy_headers(),
-        timeout=10,
-    )
+    if MACRO_WEBHOOK:
+        r = requests.post(
+            MACRO_WEBHOOK,
+            data=command.encode("utf-8"),
+            timeout=15,
+        )
+    else:
+        r = requests.post(
+            f"https://ntfy.sh/{NTFY_TOPIC}",
+            data=command.encode("utf-8"),
+            headers=ntfy_headers(),
+            timeout=10,
+        )
     if r.status_code == 429:
-        raise RuntimeError("ntfy ปฏิเสธคำสั่ง (HTTP 429) ส่งเกินโควตา ลองใหม่ภายหลัง")
+        raise RuntimeError("ปลายทางปฏิเสธคำสั่ง (HTTP 429) ส่งเกินโควตา ลองใหม่ภายหลัง")
     r.raise_for_status()
 
 
